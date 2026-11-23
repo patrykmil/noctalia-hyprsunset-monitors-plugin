@@ -1,0 +1,20 @@
+{
+  "shortcut.label": "Monitors",
+  "title": "Monitor settings",
+  "monitors.title": "Displays",
+  "monitor.primary": "Primary display",
+  "monitor.size": "{w}×{h}",
+  "monitor.off": "Off",
+  "monitor.always_on": "Always on",
+  "pos.label": "Layout",
+  "pos.left": "Left of primary",
+  "pos.right": "Right of primary",
+  "pos.up": "Above primary",
+  "pos.down": "Below primary",
+  "pos.mirror": "Mirror primary",
+  "brightness.title": "Brightness & color",
+  "brightness.gamma": "Brightness",
+  "brightness.temp": "Temperature",
+  "brightness.reset": "Reset",
+  "brightness.file": "Saved to ~/.config/monitors.toml"
+}

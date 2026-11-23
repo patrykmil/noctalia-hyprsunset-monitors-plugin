@@ -1,0 +1,29 @@
+id          = "patrykmil/monitors"
+name        = "Monitors"
+version     = "1.0.0"
+plugin_api  = 54
+author      = "patrykmil"
+license     = "MIT"
+icon        = "device-desktop"
+description = "Hyprland monitor on/off, auto-left/right/mirror layout and hyprsunset brightness, in one Noctalia panel."
+dependencies = ["hyprland", "hyprsunset"]
+tags        = ["hyprland", "monitors", "brightness", "utility"]
+
+# Control Center: add this tile from Settings -> Control Center shortcuts.
+[[service]]
+id    = "events"
+entry = "service.luau"
+
+[[shortcut]]
+id    = "open"
+entry = "shortcut.luau"
+
+# The "page": opened by the shortcut, or with
+# `noctalia msg panel-toggle patrykmil/monitors:panel`.
+[[panel]]
+id         = "panel"
+entry      = "panel.luau"
+width      = 460
+height     = 660
+placement  = "attached"
+position   = "center"
