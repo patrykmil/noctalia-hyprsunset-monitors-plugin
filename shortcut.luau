@@ -3,7 +3,7 @@ local function render()
   shortcut.setLabel(noctalia.tr("shortcut.label"))
   shortcut.setIcon("device-desktop")
   shortcut.setActive(false)
-  shortcut.setEnabled(noctalia.commandExists("hyprctl"))
+  shortcut.setEnabled(noctalia.commandExists("hyprctl") and noctalia.commandExists("hyprsunset"))
 end
 
 render()

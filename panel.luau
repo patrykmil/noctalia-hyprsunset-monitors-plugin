@@ -3,6 +3,7 @@
 -- Every color is a palette role token, so the panel follows the Noctalia theme.
 
 local config = require("./lib/config.luau")
+local display = require("./lib/display.luau")
 local tr = noctalia.tr
 
 local isOpen = false
@@ -36,14 +37,7 @@ end
 -- `mirror = ""` is needed to clear a previous mirror.
 local function monitorCode(m, scale)
   local name = m.name
-  -- A disabled monitor reports 0x0; fall back to its advertised preferred
-  -- mode so re-enabling sends a valid one.
-  local mode = "preferred"
-  if m.width > 0 and m.height > 0 then
-    mode = string.format("%dx%d@%d", m.width, m.height, math.floor(m.refreshRate + 0.5))
-  elseif m.availableModes[1] ~= nil then
-    mode = (m.availableModes[1]:gsub("Hz$", ""))
-  end
+  local mode = display.modeOf(m, cfg.monitors[name])
   if primary ~= nil and name == primary.name then
     return string.format(
       'hl.monitor({ output = "%s", mode = "%s", position = "0x0", scale = %.2f, mirror = "", disabled = false })',
@@ -100,7 +94,7 @@ local function reapplyAll(done)
   run({ "hyprctl", "--batch", table.concat(parts, "; ") }, done)
 end
 
-local function applyPosition(monitor, _value, done)
+local function applyPosition(monitor, done)
   eval(monitorCode(monitor, scaleOf(monitor.name)), function()
     run({ "hyprctl", "dispatch", "dpms", "on", monitor.name }, done)
   end)
@@ -112,9 +106,12 @@ end
 
 local function refreshMonitors(after)
   noctalia.runAsync({ "hyprctl", "monitors", "all", "-j" }, function(result)
-    if result.exitCode ~= 0 then return end
-    local list = noctalia.json.decode(result.stdout)
-    if type(list) ~= "table" then return end
+    local ok, list = pcall(function() return noctalia.json.decode(result.stdout) end)
+    if result.exitCode ~= 0 or not ok or type(list) ~= "table" then
+      -- Never run `after` here: it may re-seat stale monitor data.
+      render()
+      return
+    end
 
     monitors = {}
     for _, m in ipairs(list) do
@@ -137,13 +134,14 @@ local function refreshMonitors(after)
       end
       return nil
     end
+    -- primary is the effective one; cfg.primary keeps the user's choice so a
+    -- temporary unplug does not overwrite it.
     primary = (cfg.primary and enabled(cfg.primary)) or nil
     if primary == nil then
       for _, m in ipairs(monitors) do
         if not m.disabled then primary = m break end
       end
     end
-    if primary ~= nil then cfg.primary = primary.name end
 
     for _, m in ipairs(monitors) do
       if cfg.monitors[m.name] == nil then
@@ -182,12 +180,15 @@ end)
 local function setEnabled(monitor, enabled)
   local saved = cfg.monitors[monitor.name] or { position = "right" }
   saved.enabled = enabled
+  if not enabled and monitor.width > 0 then
+    saved.mode = string.format("%dx%d@%.2f", monitor.width, monitor.height, monitor.refreshRate)
+  end
   cfg.monitors[monitor.name] = saved
   config.save(cfg)
   if not enabled then
     eval(disableCode(monitor.name), refreshMonitors)
   else
-    applyPosition(monitor, saved.position or "right", refreshMonitors)
+    applyPosition(monitor, refreshMonitors)
   end
 end
 
@@ -231,30 +232,12 @@ local function sliderRow(labelText, value, min, max, step, key, onChanged, onDon
   })
 end
 
--- Hyprland warns and substitutes a scale when width/scale or height/scale is
--- not a whole number. Offer only scales this display actually accepts.
-local function scaleOptions(m)
-  local values, labels = {}, {}
-  for i = 10, 40 do
-    local scale = i / 20
-    local w, h = m.width / scale, m.height / scale
-    if math.abs(w - math.floor(w + 0.5)) < 0.001 and math.abs(h - math.floor(h + 0.5)) < 0.001 then
-      table.insert(values, scale)
-      table.insert(labels, (string.format("%.2f", scale):gsub("0+$", ""):gsub("%.$", "")))
-    end
-  end
-  if #values == 0 then
-    values, labels = { 1 }, { "1" }
-  end
-  return values, labels
-end
-
 local function monitorCard(m)
   local isPrimary = primary ~= nil and m.name == primary.name
   local on = not m.disabled
   local modeText = on
     and string.format("%dx%d@%d", m.width, m.height, math.floor(m.refreshRate + 0.5))
-    or "Off"
+    or tr("monitor.off")
   local rows = {
     ui.row({ gap = 10, align = "center" }, {
       ui.glyph({ name = "device-desktop", size = 18, color = on and "primary" or "on_surface_variant" }),
@@ -268,25 +251,27 @@ local function monitorCard(m)
         onChange = function(value) setEnabled(m, value == "true") end,
       }),
     }),
-    ui.row({ gap = 8, align = "center", justify = "space_between" }, {
-      ui.label({ text = "Primary", fontSize = 12, color = "on_surface_variant" }),
+  }
+  if on then
+    table.insert(rows, ui.row({ gap = 8, align = "center", justify = "space_between" }, {
+      ui.label({ text = tr("monitor.primary"), fontSize = 12, color = "on_surface_variant" }),
       ui.toggle({
         key = "primary-" .. m.name,
         checked = isPrimary,
-        onChange = function(value) if value == "true" then setPrimary(m.name) end end,
+        onChange = function(value)
+          if value == "true" then setPrimary(m.name) else render() end
+        end,
       }),
-    }),
-  }
-  if on then
+    }))
     local saved = cfg.monitors[m.name] or {}
     local scale = saved.scale or m.scale
-    local values, labels = scaleOptions(m)
+    local values, labels = display.scaleOptions(m)
     local selected = 0
     for i, value in ipairs(values) do
       if math.abs(value - scale) < 0.001 then selected = i - 1 end
     end
     table.insert(rows, ui.row({ gap = 8, align = "center", justify = "space_between" }, {
-      ui.label({ text = "Scale", fontSize = 12, color = "on_surface_variant" }),
+      ui.label({ text = tr("monitor.scale"), fontSize = 12, color = "on_surface_variant" }),
       ui.select({
         key = "scale-" .. m.name,
         options = labels,
@@ -306,16 +291,14 @@ local function monitorCard(m)
   end
   if on and not isPrimary then
     local values = { "left", "right", "up", "down", "mirror" }
-    -- Literals: translation bundles are loaded at plugin load, so newly added
-    -- keys would show as raw ids until the plugin is re-enabled.
-    local labels = { "Left of primary", "Right of primary", "Above primary", "Below primary", "Mirror primary" }
+    local labels = { tr("pos.left"), tr("pos.right"), tr("pos.up"), tr("pos.down"), tr("pos.mirror") }
     local saved = cfg.monitors[m.name] or {}
     local selected = 0
     for i, value in ipairs(values) do
       if saved.position == value then selected = i - 1 end
     end
     table.insert(rows, ui.row({ gap = 8, align = "center", justify = "space_between" }, {
-      ui.label({ text = "Layout", fontSize = 12, color = "on_surface_variant" }),
+      ui.label({ text = tr("pos.label"), fontSize = 12, color = "on_surface_variant" }),
       ui.select({
         key = "pos-" .. m.name,
         options = labels,
@@ -328,7 +311,7 @@ local function monitorCard(m)
           saved.enabled = true
           cfg.monitors[m.name] = saved
           config.save(cfg)
-          applyPosition(m, value, refreshMonitors)
+          applyPosition(m, refreshMonitors)
         end,
       }),
     }))

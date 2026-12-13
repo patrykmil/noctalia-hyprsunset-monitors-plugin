@@ -1,10 +1,9 @@
 --!nonstrict
--- Persistent state in ~/.config/monitors.toml, shared by the panel and the
--- standalone `bright` CLI. Small TOML subset: top-level scalars + one table
--- per monitor. Requires plugin_api 22 for require().
+-- Persistent state in ~/.config/monitors.toml. Small TOML subset: top-level
+-- scalars + one table per monitor. Requires plugin_api 22 for require().
 
 local M = {}
-local PATH = noctalia.expandPath("~/.config/monitors.toml")
+local function path() return noctalia.expandPath("~/.config/monitors.toml") end
 
 local DEFAULTS = { gamma = 67, temp = 5500, monitors = {} }
 
@@ -12,14 +11,18 @@ local function escape(value)
   return (tostring(value):gsub('\\', '\\\\'):gsub('"', '\\"'))
 end
 
-function M.load()
+local function trim(value)
+  return (value:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Pure parser: no file or Noctalia access, so test.luau can check it.
+function M.parse(raw)
   local cfg = { gamma = DEFAULTS.gamma, temp = DEFAULTS.temp, primary = nil, monitors = {} }
-  local raw = noctalia.readFile(PATH)
   if raw == nil then return cfg end
 
   local section = nil
   for line in raw:gmatch("[^\n]+") do
-    line = noctalia.string.trim(line)
+    line = trim(line)
     if line ~= "" and line:sub(1, 1) ~= "#" then
       if line:sub(1, 1) == "[" then
         section = line:match('^%[monitors%.%s*"(.-)"%s*%]$')
@@ -27,7 +30,7 @@ function M.load()
       else
         local key, value = line:match("^([%w_]+)%s*=%s*(.+)$")
         if key ~= nil and value ~= nil then
-          value = noctalia.string.trim(value)
+          value = trim(value)
           if section == nil then
             if key == "gamma" or key == "temp" then
               cfg[key] = tonumber(value) or cfg[key]
@@ -46,6 +49,8 @@ function M.load()
               monitor.position = value:match('^"(.*)"$') or value
             elseif key == "scale" then
               monitor.scale = tonumber(value) or monitor.scale
+            elseif key == "mode" then
+              monitor.mode = value:match('^"(.*)"$') or value
             end
           end
         end
@@ -55,7 +60,12 @@ function M.load()
   return cfg
 end
 
-function M.save(cfg)
+function M.load()
+  return M.parse(noctalia.readFile(path()))
+end
+
+-- Pure serializer, the inverse of parse().
+function M.dump(cfg)
   local lines = {
     "# Managed by the Noctalia monitors plugin",
     "gamma = " .. tostring(cfg.gamma),
@@ -65,14 +75,25 @@ function M.save(cfg)
     table.insert(lines, 'primary = "' .. escape(cfg.primary) .. '"')
   end
   table.insert(lines, "")
-  for name, monitor in pairs(cfg.monitors) do
+  local names = {}
+  for name in pairs(cfg.monitors) do table.insert(names, name) end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local monitor = cfg.monitors[name]
     table.insert(lines, '[monitors."' .. escape(name) .. '"]')
     table.insert(lines, "enabled = " .. (monitor.enabled and "true" or "false"))
     table.insert(lines, 'position = "' .. escape(monitor.position or "auto") .. '"')
     table.insert(lines, "scale = " .. tostring(monitor.scale or 1))
+    if monitor.mode ~= nil then
+      table.insert(lines, 'mode = "' .. escape(monitor.mode) .. '"')
+    end
     table.insert(lines, "")
   end
-  return noctalia.writeFile(PATH, table.concat(lines, "\n"))
+  return table.concat(lines, "\n")
+end
+
+function M.save(cfg)
+  return noctalia.writeFile(path(), M.dump(cfg))
 end
 
 return M
